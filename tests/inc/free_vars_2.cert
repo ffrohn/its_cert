@@ -1,0 +1,17 @@
+; free vars in specialization, must not be certified
+
+(recurrent-set
+  (
+    (define-fun
+      f
+      ((x Int))
+      Bool
+      (> x 0)
+    )
+  )
+)
+(successor
+  (
+    (rule (f x) (f (+ x 1)) :guard (and (> x y) (>= y 0)))
+  )
+)

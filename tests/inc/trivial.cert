@@ -1,0 +1,17 @@
+; trivial recurrent set, should be certified (as the example is trivial)
+
+(recurrent-set
+  (
+    (define-fun
+      f
+      ((x Int))
+      Bool
+      true
+    )
+  )
+)
+(successor
+  (
+    (rule (f x) (f (+ x 1)) :guard (> x 0))
+  )
+)

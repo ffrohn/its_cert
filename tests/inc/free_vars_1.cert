@@ -1,0 +1,17 @@
+; free vars in recurrent set, must not be certified
+
+(recurrent-set
+  (
+    (define-fun
+      f
+      ((x Int))
+      Bool
+      (> x y)
+    )
+  )
+)
+(successor
+  (
+    (rule (f x) (f (+ x 1)) :guard (> x 0))
+  )
+)

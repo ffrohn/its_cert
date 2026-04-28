@@ -1,0 +1,17 @@
+; empty set, must not be certified
+
+(recurrent-set
+  (
+    (define-fun
+      f
+      ((x Int))
+      Bool
+      false
+    )
+  )
+)
+(successor
+  (
+    (rule (f x) (f (+ x 1)) :guard (> x 0))
+  )
+)
