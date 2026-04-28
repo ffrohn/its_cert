@@ -12,13 +12,16 @@ from pysmt.shortcuts import Symbol as Sym
 
 from sexpdata import Symbol
 
-# Press Double Shift to search everywhere for classes, files, tool windows, actions, and settings.
-
+# left-hand side of a rule
+# the arguments are variables, represented by strings
+# locations are represented by strings as well
 class Lhs:
     def __init__(self, loc: str, children: List[str]):
         self.loc = loc
         self.children = children
 
+# right-hand side of a rule
+# the argumentsare SMT-LIB expressions (i.e., FNodes)
 class Rhs:
     def __init__(self, loc: str, children: List[FNode]):
         self.loc = loc
@@ -30,11 +33,16 @@ class Rule:
         self.rhs = rhs
         self.guard = guard
 
+    # Transforms the rule into a transition formula.
+    # More precisely, it transforms
+    # f(x_1,...,f_n) -> g(t_1,...,t_m) [\phi] to
+    # \phi /\ @1 = t1 /\ ... /\ @m = t_m
     def to_formula(self) -> FNode:
         res = self.guard
         cnt = 0
         for t in self.rhs.children:
-            res = And(res, Equals(Sym("x_" + str(cnt), INT), t))
+            # in SMT-LIB, identifiers starting with @ are reserved for internal use of solvers
+            res = And(res, Equals(Sym("@" + str(cnt), INT), t))
             cnt += 1
         all_vars = res.get_free_variables()
         bound_vars = self.lhs.children
@@ -56,12 +64,14 @@ class Rule:
                     return True
         return False
 
+# the signature maps locations to their arity
 class ITS:
     def __init__(self, signature: Dict[str, int], entrypoint: str, rules: List[Rule]):
         self.signature = signature
         self.entrypoint = entrypoint
         self.rules = rules
 
+    # returns all rules that lead from the given source to the given destination
     def rules_from_to(self, src: str, dest: str) -> List[Rule]:
         res = []
         for r in self.rules:
@@ -69,6 +79,7 @@ class ITS:
                 res.append(r)
         return res
 
+    # returns all rules that originate from the given source
     def rules_from(self, src: str) -> List[Rule]:
         res = []
         for r in self.rules:
@@ -89,11 +100,15 @@ def parse_lhs(sexp, signature: Dict[str, int]) -> Lhs:
         i += 1
     return Lhs(f, children)
 
+# declares the given symbol as a variable in the given parser
+# TODO all variables are declared as integers, so this breaks as soon as we allow variables of other types
 def declare_var(sexp, parser: SmtLibParser):
+    assert isinstance(sexp, Symbol)
     s = str(sexp)
     sym = parser.env.formula_manager.get_or_create_symbol(s, typing.INT)
     parser.cache.bind(s, sym)
 
+# declares all variables that occur in the given sexpression
 def declare_vars(sexp, parser: SmtLibParser):
     if isinstance(sexp, Symbol) and not sexp.isdigit() and sexp not in [Symbol('true'), Symbol('false')]:
         declare_var(sexp, parser)
@@ -103,6 +118,7 @@ def declare_vars(sexp, parser: SmtLibParser):
             declare_vars(sexp[idx], parser)
             idx += 1
 
+# parses an SMT-LIB expression
 def parse_expr(sexp, parser: SmtLibParser) -> FNode:
     declare_vars(sexp, parser)
     s = dumps(sexp)
@@ -140,6 +156,7 @@ def parse_rule(sexp, signature: Dict[str, int]) -> Rule:
     guard = parse_expr(guard_sexp, parser)
     return Rule(lhs, rhs, guard)
 
+# parses an ITS in the ARI format
 def parse_ari(sexp):
     assert len(sexp) >= 5
     assert sexp[0] == [Symbol('format'), Symbol('LCTRS')]
@@ -163,11 +180,17 @@ def parse_ari(sexp):
         idx += 1
     return ITS(signature, entrypoint, rules)
 
+# a function definition, consisting of a list of pairwise different parameters and the function body
 class FunDef:
     def __init__(self, params: List[str], body: FNode):
+        assert(len(params) == len(set(params)))
         self.params = params
         self.body = body
 
+# a certificate, consisting of a recurrent set and the successor relation
+# a recurrent set rs is represented by a mapping from locations to Boolean functions
+# then f(c_1,...,c_n) is contained in the set if rs(f)(c_1,...,c_n) is true
+# the successor relation is given by a set of rules
 class Cert:
     def __init__(self, recurrent_set: Dict[str, FunDef], successor: List[Rule]):
         self.recurrent_set = recurrent_set
@@ -211,6 +234,7 @@ def check_cert(its: ITS, certificate: Cert):
     false_fun = FunDef([], FALSE())
     successor_its = ITS(its.signature, its.entrypoint, certificate.successor)
     cnt = 1
+    # we do not support free variables in the successor relation to make our live easier
     for s in certificate.successor:
         if s.has_free_vars():
             print("uncert")
@@ -218,6 +242,7 @@ def check_cert(its: ITS, certificate: Cert):
             print("failed at rule number " + str(cnt))
             return
         cnt += 1
+    # we do not support free variables in the recurrent set as the semantics would be unclear
     for k, v in certificate.recurrent_set.items():
         for x in v.body.get_free_variables():
             if str(x) not in v.params:
@@ -237,15 +262,13 @@ def check_cert(its: ITS, certificate: Cert):
                 idx += 1
             active = Or(active, r.guard.substitute(subs))
         certificate.recurrent_set[k].body = And(v.body, active)
-    fml = certificate.recurrent_set.get(its.entrypoint, false_fun).body
-    # print("checking for initial states")
-    # print("checking satisfiability of:")
-    # print(str(fml))
-    if not is_sat(fml):
+    # check if the recurrent set contains an initial state
+    if not is_sat(certificate.recurrent_set.get(its.entrypoint, false_fun).body):
         print("uncert")
         print("failed to show that the recurrent set contains an initial state")
         return
     cnt = 1
+    # check if the successor relation is a subset of the original transition relation
     for s in certificate.successor:
         rules = its.rules_from_to(s.lhs.loc, s.rhs.loc)
         conclusion = FALSE()
@@ -258,6 +281,7 @@ def check_cert(its: ITS, certificate: Cert):
             return
         cnt += 1
     cnt = 1
+    # check if the recurrent set is closed under the successo relation
     for s in certificate.successor:
         src = certificate.recurrent_set.get(s.lhs.loc, false_fun)
         dest = certificate.recurrent_set.get(s.rhs.loc, false_fun)
