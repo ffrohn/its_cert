@@ -1,4 +1,4 @@
-; trivial recurrent set, should be certified (as the example is trivial)
+; trivial recurrent set, must not be certified
 
 (recurrent-set
   (

@@ -7,25 +7,37 @@ from pysmt.fnode import FNode
 from pysmt.smtlib.parser import SmtLibParser, Tokenizer
 from pathlib import Path
 import tempfile
-from pysmt.shortcuts import is_sat, FALSE, And, Exists, Equals, is_valid, Implies, TRUE, Or, INT
+from pysmt.shortcuts import is_sat, FALSE, And, Exists, Equals, is_valid, Implies, TRUE, Or, INT, Int, FreshSymbol, Not
 from pysmt.shortcuts import Symbol as Sym
 
 from sexpdata import Symbol
 
 # left-hand side of a rule
-# the arguments are variables, represented by strings
-# locations are represented by strings as well
+# the arguments are variables
+# locations are represented by strings
 class Lhs:
-    def __init__(self, loc: str, children: List[str]):
+    def __init__(self, loc: str, children: List[Symbol]):
         self.loc = loc
         self.children = children
 
+    def subs(self, subs):
+        children = []
+        for c in self.children:
+            children.append(subs[c] if c in subs else c)
+        return Lhs(self.loc, children)
+
 # right-hand side of a rule
-# the argumentsare SMT-LIB expressions (i.e., FNodes)
+# the arguments are SMT-LIB expressions (i.e., FNodes)
 class Rhs:
     def __init__(self, loc: str, children: List[FNode]):
         self.loc = loc
         self.children = children
+
+    def subs(self, subs):
+        children = []
+        for c in self.children:
+            children.append(c.substitute(subs))
+        return Rhs(self.loc, children)
 
 class Rule:
     def __init__(self, lhs: Lhs, rhs: Rhs, guard: FNode):
@@ -36,33 +48,40 @@ class Rule:
     # Transforms the rule into a transition formula.
     # More precisely, it transforms
     # f(x_1,...,f_n) -> g(t_1,...,t_m) [\phi] to
-    # \phi /\ @1 = t1 /\ ... /\ @m = t_m
+    # \exists @1,...,@m. \phi /\ @1 = t1 /\ ... /\ @m = t_m
     def to_formula(self) -> FNode:
         res = self.guard
         cnt = 0
         for t in self.rhs.children:
-            # in SMT-LIB, identifiers starting with @ are reserved for internal use of solvers
-            res = And(res, Equals(Sym("@" + str(cnt), INT), t))
+            res = And(res, Equals(get_fresh_symbol(), t))
             cnt += 1
         all_vars = res.get_free_variables()
         bound_vars = self.lhs.children
         free_vars = []
         for x in all_vars:
-            if str(x) not in bound_vars:
+            if x not in bound_vars:
                 free_vars.append(x)
         if len(free_vars) > 0:
             res = Exists(free_vars, res)
         return res
 
-    def has_free_vars(self) -> bool:
-        var_sets = [self.guard.get_free_variables()]
+    def vars(self):
+        res = self.guard.get_free_variables()
         for t in self.rhs.children:
-            var_sets.append(t.get_free_variables())
-        for xs in var_sets:
-            for x in xs:
-                if str(x) not in self.lhs.children:
-                    return True
+            res = res.union(t.get_free_variables())
+        return res
+
+    def has_free_vars(self) -> bool:
+        for x in self.vars():
+            if x not in self.lhs.children:
+                return True
         return False
+
+    def subs(self, subs):
+        lhs = self.lhs.subs(subs)
+        rhs = self.rhs.subs(subs)
+        guard = self.guard.substitute(subs)
+        return Rule(lhs, rhs, guard)
 
 # the signature maps locations to their arity
 class ITS:
@@ -87,6 +106,12 @@ class ITS:
                 res.append(r)
         return res
 
+    def source_locations(self):
+        res = set()
+        for r in self.rules:
+            res.add(r.lhs.loc)
+        return res
+
 def parse_lhs(sexp, signature: Dict[str, int]) -> Lhs:
     f = sexp[0]
     assert f in signature
@@ -96,7 +121,7 @@ def parse_lhs(sexp, signature: Dict[str, int]) -> Lhs:
     children = []
     while i < len(sexp):
         assert isinstance(sexp[i], Symbol)
-        children.append(str(sexp[i]))
+        children.append(Sym(str(sexp[i]), INT))
         i += 1
     return Lhs(f, children)
 
@@ -127,6 +152,8 @@ def parse_expr(sexp, parser: SmtLibParser) -> FNode:
         return TRUE()
     if s == 'false':
         return FALSE()
+    if s.isdigit():
+        return Int(int(s))
     tmp = tempfile.NamedTemporaryFile()
     with open(tmp.name, 'w') as file:
         file.write(s)
@@ -182,10 +209,22 @@ def parse_ari(sexp):
 
 # a function definition, consisting of a list of pairwise different parameters and the function body
 class FunDef:
-    def __init__(self, params: List[str], body: FNode):
+    def __init__(self, params: List[Symbol], body: FNode):
         assert(len(params) == len(set(params)))
         self.params = params
         self.body = body
+
+    def subs(self, s):
+        new_params = []
+        for p in self.params:
+            new_params.append(s[p] if p in s else p)
+        return FunDef(new_params, self.body.substitute(s))
+
+    def vars(self):
+        res = set()
+        res = res.union(self.params)
+        res = res.union(self.body.get_free_variables())
+        return res
 
 # a certificate, consisting of a recurrent set and the successor relation
 # a recurrent set rs is represented by a mapping from locations to Boolean functions
@@ -209,8 +248,8 @@ def parse_recurrent_set(sexp, signature: Dict[str, int]) -> Dict[str, FunDef]:
         assert child[3] == Symbol('Bool')
         parser = SmtLibParser()
         for p in parameter_sexp:
-            declare_var(p, parser)
-            parameters.append(str(p[0]))
+            declare_var(p[0], parser)
+            parameters.append(Sym(str(p[0]), INT))
         cond = parse_expr(child[4], parser)
         res[f] = FunDef(parameters, cond)
     return res
@@ -229,89 +268,99 @@ def parse_cert(sexp, signature: Dict[str, int]) -> Cert:
     successor = parse_successor(sexp[1][1], signature)
     return Cert(recurrent_set, successor)
 
-def check_cert(its: ITS, certificate: Cert):
+def get_fresh_symbol():
+    return FreshSymbol(typename=INT, template="x_%d")
+
+# renames all variables in the given object
+def get_fresh_variant(f):
+    subs = {}
+    for x in f.vars():
+        subs[x] = get_fresh_symbol()
+    return f.subs(subs)
+
+def check_cert(its: ITS, certificate: Cert) -> bool:
     # constant function that maps to false
     false_fun = FunDef([], FALSE())
     successor_its = ITS(its.signature, its.entrypoint, certificate.successor)
     cnt = 1
-    # we do not support free variables in the successor relation to make our live easier
+    # we do not support free variables in the successor relation to make our life easier
     for s in certificate.successor:
         if s.has_free_vars():
-            print("uncert")
             print("successor relation has free variables")
             print("failed at rule number " + str(cnt))
-            return
+            return False
         cnt += 1
     # we do not support free variables in the recurrent set as the semantics would be unclear
     for k, v in certificate.recurrent_set.items():
         for x in v.body.get_free_variables():
-            if str(x) not in v.params:
-                print("uncert")
+            if x not in v.params:
                 print("recurrent set has free variables")
                 print("failed at location " + k)
-                return
-    # intersect the recurrent set with the active states
-    for k,v in certificate.recurrent_set.items():
-        rules = successor_its.rules_from(k)
-        active = FALSE()
-        for r in rules:
-            subs = {}
-            idx = 0
-            for x in v.params:
-                subs[Sym(x, INT)] = Sym(r.lhs.children[idx], INT)
-                idx += 1
-            active = Or(active, r.guard.substitute(subs))
-        certificate.recurrent_set[k].body = And(v.body, active)
+                return False
     # check if the recurrent set contains an initial state
     if not is_sat(certificate.recurrent_set.get(its.entrypoint, false_fun).body):
-        print("uncert")
         print("failed to show that the recurrent set contains an initial state")
-        return
+        return False
     cnt = 1
     # check if the successor relation is a subset of the original transition relation
     for s in certificate.successor:
         rules = its.rules_from_to(s.lhs.loc, s.rhs.loc)
         conclusion = FALSE()
         for r in rules:
-            conclusion = Or(conclusion, r.to_formula())
+            renamed = get_fresh_variant(r)
+            subs = {}
+            idx = 0
+            for x in renamed.lhs.children:
+                subs[x] = s.lhs.children[idx]
+                idx += 1
+            conclusion = Or(conclusion, renamed.to_formula().substitute(subs))
         if not is_valid(Implies(s.to_formula(), conclusion)):
-            print("uncert")
             print("failed to show that the successor relation is a subset of the transition relation")
             print("failed at rule number " + str(cnt))
-            return
+            print(s.to_formula().serialize())
+            print(conclusion.serialize())
+            return False
         cnt += 1
-    cnt = 1
-    # check if the recurrent set is closed under the successo relation
-    for s in certificate.successor:
-        src = certificate.recurrent_set.get(s.lhs.loc, false_fun)
-        dest = certificate.recurrent_set.get(s.rhs.loc, false_fun)
-        src_subs = {}
-        dest_subs = {}
-        idx = 0
-        for x in src.params:
-            src_subs[Sym(x, INT)] = Sym(s.lhs.children[idx], INT)
-            idx += 1
-        idx = 0
-        for x in dest.params:
-            dest_subs[Sym(x, INT)] = s.rhs.children[idx]
-            idx += 1
-        if not is_valid(Implies(And(src.body.substitute(src_subs), s.guard), dest.body.substitute(dest_subs))):
-            print("uncert")
+    # check if the recurrent set is closed under the successor relation
+    for l in successor_its.source_locations():
+        src = get_fresh_variant(certificate.recurrent_set.get(l, false_fun))
+        conclusion = FALSE()
+        for s in successor_its.rules_from(l):
+            dest = get_fresh_variant(certificate.recurrent_set.get(s.rhs.loc, false_fun))
+            s_subs = {}
+            idx = 0
+            for x in src.params:
+                s_subs[s.lhs.children[idx]] = x
+                idx += 1
+            conc = s.guard.substitute(s_subs)
+            d_subs = {}
+            idx = 0
+            for x in dest.params:
+                d_subs[x] = s.rhs.children[idx].substitute(s_subs)
+                idx += 1
+            conc = And(conc, dest.body.substitute(d_subs))
+            conclusion = Or(conclusion, conc)
+        if not is_valid(Implies(src.body, conclusion)):
             print("failed to show that the recurrent set is closed under the successor relation")
-            print("failed at rule number " + str(cnt))
-            return
-        cnt += 1
-    print("cert")
+            print("failed at location " + l)
+            print(src.body.serialize())
+            print(Not(conclusion).serialize())
+            return False
+    return True
 
-if __name__ == '__main__':
-    args = sys.argv[1:]
-    assert len(args) == 2
-    ari_str = args[0]
-    cert_str = args[1]
+def run(ari_str: str, cert_str: str) -> bool:
     ari_content = Path(ari_str).read_text()
     cert_content = Path(cert_str).read_text()
     ari_sexp = loads('(' + ari_content + ')')
     cert_sexp = loads('(' + cert_content + ')')
     its = parse_ari(ari_sexp)
     cert = parse_cert(cert_sexp, its.signature)
-    check_cert(its, cert)
+    return check_cert(its, cert)
+
+if __name__ == '__main__':
+    args = sys.argv[1:]
+    assert len(args) == 2
+    if run(args[0], args[1]):
+        print("cert")
+    else:
+        print("uncert")
