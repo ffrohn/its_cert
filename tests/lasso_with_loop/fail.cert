@@ -1,0 +1,11 @@
+(recurrent-set
+((define-fun f ((it37 Int)) Bool (> it37 0))
+(define-fun h ((it31 Int)) Bool true)
+(define-fun g ((it27 Int)) Bool (> it27 0)))
+)
+(successor
+((rule (h it1) (g 42))
+(rule (g it1) (g (+ it1 (- 1))) :guard (> (+ it1 23) 0))
+(rule (g it1) (f (+ it1 1)) :guard (= it1 0))
+(rule (f it1) (f (+ it1 1)) :guard (> it1 0)))
+)

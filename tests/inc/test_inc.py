@@ -7,7 +7,7 @@ def test_free_vars_1():
     assert not run("./tests/inc/test.ari", "./tests/inc/free_vars_1.cert")
 
 def test_free_vars_2():
-    assert not run("./tests/inc/test.ari", "./tests/inc/free_vars_2.cert")
+    assert run("./tests/inc/test.ari", "./tests/inc/free_vars_2.cert")
 
 def test_inactive():
     assert not run("./tests/inc/test.ari", "./tests/inc/inactive.cert")

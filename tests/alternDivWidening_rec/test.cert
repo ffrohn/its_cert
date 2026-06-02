@@ -1,0 +1,74 @@
+(recurrent-set
+ ((define-fun __init ((it65 Int) (it66 Int) (it67 Int)) Bool true)
+  (define-fun
+      f1_0_main_Load
+      ((it50 Int) (it51 Int) (it52 Int))
+    Bool
+    (and (> it50 0) (= (+ it51 (- 2)) 0)))
+  (define-fun
+      f169_0_loop_EQ
+      ((it35 Int) (it36 Int) (it37 Int))
+    Bool                                                                                          
+    (or                                                                                           
+     (and (= (+ it35 (- 1)) 0) (= (+ it36 (- 1)) 0) (= (+ it37 (- 2)) 0))                        
+     (and                                                                                        
+      (> (+ it37 it36 1) 0)                                                                     
+      (> (+ it37 (- 1)) 0)                                                                      
+      (> (+ it37 (* it36 (- 1))) 0)                                                             
+      (> it35 0)                                                                                
+      (> (+ it37 2) 0)                                                                          
+      (> it36 0)                                                                                
+      (> (+ it37 1) 0)                                                                          
+      (> (+ it36 1) 0))                                                                         
+     (and                                                                                        
+      (> (* it37 (- 1)) 0)                                                                      
+      (> (+ (* it37 (- 1)) (* it36 (- 1))) 0)                                                                                       
+      (> it35 0)                                                                                                                    
+      (> it36 0)                                                                                                                    
+      (> (+ (* it37 (- 1)) it36 3) 0)                                                                                               
+      (> (+ it36 1) 0)                                                                                                              
+      (> (+ (* it37 (- 1)) 3) 0)                                                                                                    
+      (> (+ (* it37 (- 1)) 2) 0)                                                                                                    
+      (> (+ it36 2) 0))                                                                                                             
+     )                                                                                                                               
+    )                                                                                                                                 
+  )                                                                                                                                   
+ )                                                                                                                                     
+(successor                                                                                                                              
+ (                                                                                                                                     
+  (rule                                                                                                                               
+   (f1_0_main_Load it1 it2 it3)                                                                                                      
+   (f169_0_loop_EQ it4 it5 it6)                                                                                                      
+   :guard                                                                                                                            
+   (and (> it1 0) (> (+ it2 1) 0) (= (+ it4 (- 1)) 0) (= (+ it5 (- 1)) 0) (= (+ it2 (* it6 (- 1))) 0)))                              
+  (rule (__init it1 it2 it3) (f1_0_main_Load it4 it5 it6))                                                                            
+  (rule
+   (f169_0_loop_EQ it1 it2 it3)
+   (f169_0_loop_EQ it4 it5 it6)
+   :guard
+   (and
+    (> (* it3 (- 1)) 0)
+    (> (+ (* it2 (- 1)) (* it3 (- 1))) 0)
+    (> it1 0)
+    (> it2 0)
+    (= (+ it4 (* it2 (- 1)) (- 1)) 0)
+    (= (+ it5 (* it2 (- 1)) (- 1)) 0)
+    (= (+ it6 it3 (- 1)) 0))
+   )
+  (rule
+   (f169_0_loop_EQ it1 it2 it3)
+   (f169_0_loop_EQ it4 it5 it6)
+   :guard
+   (and
+    (> (+ it3 it2 1) 0)
+    (> (+ it3 (- 1)) 0)
+    (> (+ it3 (* it2 (- 1))) 0)
+    (> it1 0)
+    (> (+ it3 2) 0)
+    (> it2 0)
+    (= (+ it4 (* it2 (- 1)) (- 1)) 0)
+    (= (+ it5 (* it2 (- 1)) (- 1)) 0)
+    (= (+ it6 it3 1) 0))
+   )
+  )
+ )

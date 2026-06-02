@@ -45,6 +45,15 @@ class Rule:
         self.rhs = rhs
         self.guard = guard
 
+    def vars(self):
+        res = self.guard.get_free_variables()
+        for t in self.rhs.children:
+            res = res.union(t.get_free_variables())
+        return res
+
+    def free_vars(self):
+        return self.vars() - set(self.lhs.children)
+
     # Transforms the rule into a transition formula.
     # More precisely, it transforms
     # f(x_1,...,f_n) -> g(t_1,...,t_m) [\phi] to
@@ -55,27 +64,10 @@ class Rule:
         for t in self.rhs.children:
             res = And(res, Equals(get_fresh_symbol(), t))
             cnt += 1
-        all_vars = res.get_free_variables()
-        bound_vars = self.lhs.children
-        free_vars = []
-        for x in all_vars:
-            if x not in bound_vars:
-                free_vars.append(x)
-        if len(free_vars) > 0:
-            res = Exists(free_vars, res)
+        fvars = self.free_vars()
+        if len(fvars) > 0:
+            res = Exists(fvars, res)
         return res
-
-    def vars(self):
-        res = self.guard.get_free_variables()
-        for t in self.rhs.children:
-            res = res.union(t.get_free_variables())
-        return res
-
-    def has_free_vars(self) -> bool:
-        for x in self.vars():
-            if x not in self.lhs.children:
-                return True
-        return False
 
     def subs(self, subs):
         lhs = self.lhs.subs(subs)
@@ -154,6 +146,8 @@ def parse_expr(sexp, parser: SmtLibParser) -> FNode:
         return FALSE()
     if s.isdigit():
         return Int(int(s))
+    if isinstance(sexp, Symbol):
+        return parser.cache.get(str(sexp))
     tmp = tempfile.NamedTemporaryFile()
     with open(tmp.name, 'w') as file:
         file.write(s)
@@ -283,13 +277,6 @@ def check_cert(its: ITS, certificate: Cert) -> bool:
     false_fun = FunDef([], FALSE())
     successor_its = ITS(its.signature, its.entrypoint, certificate.successor)
     cnt = 1
-    # we do not support free variables in the successor relation to make our life easier
-    for s in certificate.successor:
-        if s.has_free_vars():
-            print("successor relation has free variables")
-            print("failed at rule number " + str(cnt))
-            return False
-        cnt += 1
     # we do not support free variables in the recurrent set as the semantics would be unclear
     for k, v in certificate.recurrent_set.items():
         for x in v.body.get_free_variables():
@@ -305,7 +292,7 @@ def check_cert(its: ITS, certificate: Cert) -> bool:
     # check if the successor relation is a subset of the original transition relation
     for s in certificate.successor:
         rules = its.rules_from_to(s.lhs.loc, s.rhs.loc)
-        conclusion = FALSE()
+        disjuncts = []
         for r in rules:
             renamed = get_fresh_variant(r)
             subs = {}
@@ -313,12 +300,23 @@ def check_cert(its: ITS, certificate: Cert) -> bool:
             for x in renamed.lhs.children:
                 subs[x] = s.lhs.children[idx]
                 idx += 1
-            conclusion = Or(conclusion, renamed.to_formula().substitute(subs))
-        if not is_valid(Implies(s.to_formula(), conclusion)):
+            renamed = renamed.subs(subs)
+            idx = 0
+            conjuncts = []
+            for x in s.rhs.children:
+                conjuncts.append(Equals(x, renamed.rhs.children[idx]))
+                idx += 1
+            conjuncts.append(renamed.to_formula())
+            conj = And(conjuncts)
+            fvars = conj.get_free_variables() - set(s.lhs.children)
+            if fvars:
+                conj = Exists(fvars, conj)
+            disjuncts.append(conj)
+        if not is_valid(Implies(s.to_formula(), Or(disjuncts))):
             print("failed to show that the successor relation is a subset of the transition relation")
             print("failed at rule number " + str(cnt))
             print(s.to_formula().serialize())
-            print(conclusion.serialize())
+            print(Or(disjuncts).serialize())
             return False
         cnt += 1
     # check if the recurrent set is closed under the successor relation
@@ -339,6 +337,9 @@ def check_cert(its: ITS, certificate: Cert) -> bool:
                 d_subs[x] = s.rhs.children[idx].substitute(s_subs)
                 idx += 1
             conc = And(conc, dest.body.substitute(d_subs))
+            fvars = s.free_vars()
+            if fvars:
+                conc = Exists(fvars, conc)
             conclusion = Or(conclusion, conc)
         if not is_valid(Implies(src.body, conclusion)):
             print("failed to show that the recurrent set is closed under the successor relation")
