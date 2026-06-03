@@ -1,0 +1,25 @@
+(recurrent-set
+ ((define-fun __init ((it35 Int)) Bool true)
+  (define-fun f1_0_main_ConstantStackPush ((it30 Int)) Bool true)
+  (define-fun
+      f46_0_main_LE
+      ((it25 Int))
+    Bool
+    (or (= it25 0) (> (+ (* it25 (- 1)) 11) 0) (> (+ it25 (- 10)) 0)))
+  )
+ )
+(successor
+ ((rule (f1_0_main_ConstantStackPush it1) (f46_0_main_LE it2) :guard (= it2 0))
+  (rule (__init it1) (f1_0_main_ConstantStackPush it2))
+  (rule
+   (f46_0_main_LE it1)
+   (f46_0_main_LE it2)
+   :guard
+   (and (> (+ (* it1 (- 1)) 11) 0) (= (+ it2 (* it1 (- 1)) (- 1)) 0)))
+  (rule
+   (f46_0_main_LE it1)
+   (f46_0_main_LE it2)
+   :guard
+   (and (> (+ it1 (- 10)) 0) (= (+ it1 (* it2 (- 1))) 0)))
+  )
+ )

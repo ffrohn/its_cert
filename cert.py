@@ -322,7 +322,7 @@ def check_cert(its: ITS, certificate: Cert) -> bool:
     # check if the recurrent set is closed under the successor relation
     for l in successor_its.source_locations():
         src = get_fresh_variant(certificate.recurrent_set.get(l, false_fun))
-        conclusion = FALSE()
+        disjuncts = []
         for s in successor_its.rules_from(l):
             dest = get_fresh_variant(certificate.recurrent_set.get(s.rhs.loc, false_fun))
             s_subs = {}
@@ -340,12 +340,12 @@ def check_cert(its: ITS, certificate: Cert) -> bool:
             fvars = s.free_vars()
             if fvars:
                 conc = Exists(fvars, conc)
-            conclusion = Or(conclusion, conc)
-        if not is_valid(Implies(src.body, conclusion)):
+            disjuncts.append(conc)
+        if not is_valid(Implies(src.body, Or(disjuncts))):
             print("failed to show that the recurrent set is closed under the successor relation")
             print("failed at location " + l)
             print(src.body.serialize())
-            print(Not(conclusion).serialize())
+            print(Or(disjuncts).serialize())
             return False
     return True
 
@@ -361,6 +361,7 @@ def run(ari_str: str, cert_str: str) -> bool:
 if __name__ == '__main__':
     args = sys.argv[1:]
     assert len(args) == 2
+    sys.setrecursionlimit(10000)
     if run(args[0], args[1]):
         print("cert")
     else:
