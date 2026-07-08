@@ -6,9 +6,10 @@ from pysmt import typing
 from pysmt.fnode import FNode
 from pysmt.smtlib.parser import SmtLibParser, Tokenizer
 from pathlib import Path
-import tempfile
-from pysmt.shortcuts import is_sat, FALSE, And, Exists, Equals, is_valid, Implies, TRUE, Or, INT, Int, FreshSymbol, Not
+from pysmt.shortcuts import is_sat, FALSE, And, Exists, Equals, is_valid, Implies, TRUE, Or, INT, Int, FreshSymbol, Not, get_model
 from pysmt.shortcuts import Symbol as Sym
+from pysmt.oracles import get_logic
+from io import StringIO
 
 from sexpdata import Symbol
 
@@ -105,13 +106,16 @@ class ITS:
         return res
 
 def parse_lhs(sexp, signature: Dict[str, int]) -> Lhs:
-    f = sexp[0]
+    if isinstance(sexp, Symbol):
+        f = sexp
+    else:
+        f = sexp[0]
     assert f in signature
     arity = signature[f]
-    assert len(sexp) == arity + 1
+    assert (arity == 0 and isinstance(sexp, Symbol)) or len(sexp) == arity + 1
     i = 1
     children = []
-    while i < len(sexp):
+    while i < arity + 1:
         assert isinstance(sexp[i], Symbol)
         children.append(Sym(str(sexp[i]), INT))
         i += 1
@@ -148,21 +152,21 @@ def parse_expr(sexp, parser: SmtLibParser) -> FNode:
         return Int(int(s))
     if isinstance(sexp, Symbol):
         return parser.cache.get(str(sexp))
-    tmp = tempfile.NamedTemporaryFile()
-    with open(tmp.name, 'w') as file:
-        file.write(s)
-    with open(tmp.name, 'r') as file:
-        tokens = Tokenizer(file)
-        return parser.get_expression(tokens)
+    stream = StringIO(s)
+    tokens = Tokenizer(stream)
+    return parser.get_expression(tokens)
 
 def parse_rhs(sexp, signature: Dict[str, int], parser: SmtLibParser) -> Rhs:
-    f = sexp[0]
+    if isinstance(sexp, Symbol):
+        f = sexp
+    else:
+        f = sexp[0]
     assert f in signature
     arity = signature[f]
-    assert len(sexp) == arity + 1
+    assert (arity == 0 and isinstance(sexp, Symbol)) or len(sexp) == arity + 1
     i = 1
     children = []
-    while i < len(sexp):
+    while i < arity + 1:
         children.append(parse_expr(sexp[i], parser))
         i += 1
     return Rhs(f, children)
@@ -186,8 +190,10 @@ def parse_ari(sexp):
     idx = 2
     signature = {}
     while sexp[idx][0] == Symbol('fun'):
-        assert sexp[idx][2][0] == Symbol('->')
-        arity = len(sexp[idx][2]) - 2
+        if sexp[idx][2][0] == Symbol('->'):
+            arity = len(sexp[idx][2]) - 2
+        else:
+            arity = 0
         signature[sexp[idx][1]] = arity
         idx += 1
     assert sexp[idx][0] == Symbol('entrypoint')
@@ -330,18 +336,24 @@ def check_cert(its: ITS, certificate: Cert) -> bool:
             for x in src.params:
                 s_subs[s.lhs.children[idx]] = x
                 idx += 1
-            conc = s.guard.substitute(s_subs)
+            conjuncts = [s.guard.substitute(s_subs)]
             d_subs = {}
             idx = 0
             for x in dest.params:
                 d_subs[x] = s.rhs.children[idx].substitute(s_subs)
                 idx += 1
-            conc = And(conc, dest.body.substitute(d_subs))
+            conjuncts.append(dest.body.substitute(d_subs))
+            conc = And(conjuncts)
             fvars = s.free_vars()
             if fvars:
                 conc = Exists(fvars, conc)
             disjuncts.append(conc)
-        if not is_valid(Implies(src.body, Or(disjuncts))):
+        formula = Implies(src.body, Or(disjuncts))
+        logic = get_logic(formula)
+        if not is_valid(formula, logic=logic):
+            if is_sat(And(src.body, Not(Or(disjuncts))), logic=logic):
+                print("certificate has been falsified!")
+                print(get_model(And(src.body, Not(Or(disjuncts)))))
             print("failed to show that the recurrent set is closed under the successor relation")
             print("failed at location " + l)
             print(src.body.serialize())
