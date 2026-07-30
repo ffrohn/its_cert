@@ -308,17 +308,25 @@ def check_cert(its: ITS, certificate: Cert) -> bool:
                 idx += 1
             renamed = renamed.subs(subs)
             idx = 0
+            subs = {}
             conjuncts = []
             for x in s.rhs.children:
-                conjuncts.append(Equals(x, renamed.rhs.children[idx]))
+                y = renamed.rhs.children[idx]
+                if y.is_symbol():
+                    subs[y] = x
+                else:
+                    conjuncts.append(Equals(x, renamed.rhs.children[idx]))
                 idx += 1
-            conjuncts.append(renamed.to_formula())
+            renamed = renamed.subs(subs)
+            conjuncts.append(renamed.guard)
             conj = And(conjuncts)
             fvars = conj.get_free_variables() - set(s.lhs.children)
             if fvars:
                 conj = Exists(fvars, conj)
             disjuncts.append(conj)
-        if not is_valid(Implies(s.to_formula(), Or(disjuncts))):
+        formula = Implies(s.to_formula(), Or(disjuncts))
+        logic = get_logic(formula)
+        if not is_valid(formula, logic=logic):
             print("failed to show that the successor relation is a subset of the transition relation")
             print("failed at rule number " + str(cnt))
             print(s.to_formula().serialize())
@@ -326,6 +334,11 @@ def check_cert(its: ITS, certificate: Cert) -> bool:
             return False
         cnt += 1
     # check if the recurrent set is closed under the successor relation
+    src_locs = successor_its.source_locations()
+    if its.entrypoint not in src_locs:
+        print("failed to show that the recurrent set is closed under the successor relation")
+        print("failed at initial location")
+        return False
     for l in successor_its.source_locations():
         src = get_fresh_variant(certificate.recurrent_set.get(l, false_fun))
         disjuncts = []
@@ -351,9 +364,6 @@ def check_cert(its: ITS, certificate: Cert) -> bool:
         formula = Implies(src.body, Or(disjuncts))
         logic = get_logic(formula)
         if not is_valid(formula, logic=logic):
-            if is_sat(And(src.body, Not(Or(disjuncts))), logic=logic):
-                print("certificate has been falsified!")
-                print(get_model(And(src.body, Not(Or(disjuncts)))))
             print("failed to show that the recurrent set is closed under the successor relation")
             print("failed at location " + l)
             print(src.body.serialize())
@@ -365,7 +375,7 @@ def run(ari_str: str, cert_str: str) -> bool:
     ari_content = Path(ari_str).read_text()
     cert_content = Path(cert_str).read_text()
     ari_sexp = loads('(' + ari_content + ')')
-    cert_sexp = loads('(' + cert_content + ')')
+    cert_sexp = loads(cert_content)
     its = parse_ari(ari_sexp)
     cert = parse_cert(cert_sexp, its.signature)
     return check_cert(its, cert)
